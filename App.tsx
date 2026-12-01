@@ -3,6 +3,7 @@ import { AppStep, Player, Position, Team } from './types';
 import { balanceTeams, balanceTeamsByGroups, recommendDrawLevels, CHAMPION_TEAM_NAME, TEAM_SIZE, teamCountFor } from './utils/sorting';
 import { db } from './utils/database';
 import { peladasDb, getDrawAdjustment } from './utils/peladas';
+import { findInRoster } from './utils/roster';
 import { parseConvocationList, ParsedConvocationLine } from './utils/whatsappParser';
 import { POSITIONS, getLevelColor, todayLocal, formatDate, errorMessage, copyToClipboard } from './utils/format';
 import { checkAdminPassword, isAdminSession } from './utils/auth';
@@ -12,8 +13,8 @@ import QuickRegisterRow from './components/QuickRegisterRow';
 
 // Telas secundárias carregadas sob demanda: quem só abre o sorteio (ou só o ranking) não baixa o resto.
 const AdminPanel = lazy(() => import('./components/AdminPanel'));
-const VotingPage = lazy(() => import('./components/VotingPage'));
 const RankingPage = lazy(() => import('./components/RankingPage'));
+const SpecialDraw = lazy(() => import('./components/SpecialDraw'));
 
 const logoSnpp = '/logosnpp.webp';
 const MAX_CHAMPIONS = TEAM_SIZE;
@@ -76,14 +77,6 @@ const safeSetItem = (key: string, value: string) => {
 // Resolve um nome + código (opcional) contra o cadastro: usa o jogador real do Firestore quando
 // encontrado (por código ou, senão, por nome), ou cria um convidado temporário (sem posição
 // definida, precisa ser classificado antes do sorteio — ver Regra 0 em handleSortTeams).
-const findInRoster = (allDbPlayers: Player[], name: string, code: string | null): Player | undefined => {
-  let found: Player | undefined;
-  if (code) {
-    found = allDbPlayers.find(p => p.code === code.padStart(3, '0')) ?? allDbPlayers.find(p => p.code === code);
-  }
-  return found ?? allDbPlayers.find(p => p.name.toLowerCase() === name.trim().toLowerCase());
-};
-
 const resolvePlayer = (name: string, code: string | null, isChamp: boolean, allDbPlayers: Player[]): Player => {
   const dbPlayer = findInRoster(allDbPlayers, name, code);
   if (dbPlayer) {
@@ -120,7 +113,7 @@ const ScreenFallback = () => (
 );
 
 const App: React.FC = () => {
-  const [currentView, setCurrentView] = useState<'sorteio' | 'admin'>('sorteio');
+  const [currentView, setCurrentView] = useState<'sorteio' | 'admin' | 'especial'>('sorteio');
   const [players, setPlayers] = useState<Player[]>(() => loadJson<Player[]>(STORAGE_KEYS.players, []));
   const [step, setStep] = useState<AppStep>(() => loadInitialStep(loadJson<Player[]>(STORAGE_KEYS.players, [])));
   const [teams, setTeams] = useState<Team[]>(() => loadJson<Team[]>(STORAGE_KEYS.teams, []));
@@ -264,7 +257,7 @@ const App: React.FC = () => {
       alert(
         `Defina a posição (e revise o nível) de ${unclassified.length} jogador(es) antes de sortear:\n` +
         `${unclassified.map(p => p.name).join(', ')}\n\n` +
-        `Ajuste direto na lista acima, ou use a página de votação para avaliar em grupo.`
+        `Ajuste direto na lista acima.`
       );
       return;
     }
@@ -497,13 +490,13 @@ const App: React.FC = () => {
 
   const positions = POSITIONS;
 
-  if (VIEW_PARAM === 'votacao' || VIEW_PARAM === 'ranking' || currentView === 'admin') {
-    const isAdmin = VIEW_PARAM !== 'votacao' && VIEW_PARAM !== 'ranking';
+  if (VIEW_PARAM === 'ranking' || currentView === 'admin' || currentView === 'especial') {
+    const isAdmin = VIEW_PARAM !== 'ranking';
     return (
       <div className="min-h-screen bg-[#020617] text-gray-100 font-inter p-4">
         <div className={`${isAdmin ? 'max-w-4xl' : 'max-w-2xl'} mx-auto`}>
           <Suspense fallback={<ScreenFallback />}>
-            {VIEW_PARAM === 'votacao' ? <VotingPage /> : VIEW_PARAM === 'ranking' ? <RankingPage /> : <AdminPanel onBack={() => setCurrentView('sorteio')} />}
+            {VIEW_PARAM === 'ranking' ? <RankingPage /> : currentView === 'especial' ? <SpecialDraw onBack={() => setCurrentView('sorteio')} /> : <AdminPanel onBack={() => setCurrentView('sorteio')} />}
           </Suspense>
         </div>
       </div>
@@ -685,6 +678,9 @@ const App: React.FC = () => {
               <textarea className="w-full h-48 p-4 bg-slate-950 border-2 border-slate-800 rounded-xl focus:ring-2 focus:ring-orange-500 focus:border-transparent outline-none resize-none font-mono text-sm text-gray-200 placeholder-slate-700" placeholder="Cole a lista completa..." value={rawText} onChange={(e) => setRawText(e.target.value)} />
             </div>
             <button onClick={handleGenerateList} disabled={!rawText.trim() || busy} className="w-full py-4 bg-orange-500 hover:bg-orange-600 disabled:bg-slate-800 disabled:text-slate-600 text-white font-bold rounded-xl shadow-lg shadow-orange-500/20 transition-all active:scale-95 flex items-center justify-center gap-2">INICIAR CONVOCAÇÃO <i className={`fa-solid ${busy ? 'fa-spinner fa-spin' : 'fa-arrow-right'}`}></i></button>
+            <button onClick={() => setCurrentView('especial')} className="w-full mt-3 py-3 bg-slate-800 hover:bg-purple-600 text-purple-300 hover:text-white font-bold rounded-xl border border-purple-500/30 transition-all flex items-center justify-center gap-2 text-sm">
+              <i className="fa-solid fa-wand-magic-sparkles"></i> SORTEIO ESPECIAL
+            </button>
           </div>
         )}
 
@@ -800,7 +796,7 @@ const App: React.FC = () => {
               <div className="p-4 md:p-6 bg-red-500/10 border-b border-red-500/30">
                 <p className="text-sm text-red-300">
                   <i className="fa-solid fa-triangle-exclamation mr-2"></i>
-                  <strong>{unclassifiedPlayers.length} jogador(es) sem posição definida</strong> — defina a posição (e revise o nível) de cada um destacado abaixo antes de sortear. Para avaliar vários de uma vez, use a página de votação.
+                  <strong>{unclassifiedPlayers.length} jogador(es) sem posição definida</strong> — defina a posição (e revise o nível) de cada um destacado abaixo antes de sortear.
                 </p>
               </div>
             )}

@@ -15,7 +15,7 @@ const randomInt = (maxExclusive: number): number => {
   return Math.floor(Math.random() * maxExclusive);
 };
 
-const shuffle = <T>(array: T[]): T[] => {
+export const shuffle = <T>(array: T[]): T[] => {
   const result = [...array];
   for (let i = result.length - 1; i > 0; i--) {
     const j = randomInt(i + 1);

@@ -1,13 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Player, Position, Pelada } from '../types';
 import { db, nextCode } from '../utils/database';
-import { votesDb, summarizeVotes, countVoters, VoteSummary, levelFromAverage } from '../utils/votes';
 import { peladasDb, isReviewWorthy, HistoricalBias } from '../utils/peladas';
 import { checkAdminPassword, isAdminSession, clearAdminSession } from '../utils/auth';
 import { formatDate, getLevelColor, errorMessage, copyToClipboard } from '../utils/format';
 import StarRating from './StarRating';
 import PeladaEditor from './PeladaEditor';
-import VotingLinksSection from './VotingLinksSection';
 import BackupSection from './BackupSection';
 
 interface AdminPanelProps {
@@ -40,9 +38,6 @@ const AdminPanel: React.FC<AdminPanelProps> = ({ onBack }) => {
   // Estado para ORDENAÇÃO da lista
   const [sortBy, setSortBy] = useState<'name' | 'code'>('name');
 
-  // Estado para RESULTADOS DA VOTAÇÃO
-  const [voteSummary, setVoteSummary] = useState<Record<string, VoteSummary>>({});
-  const [votersCount, setVotersCount] = useState(0);
   const [rankingLinkCopied, setRankingLinkCopied] = useState(false);
 
   // Estado para PELADAS
@@ -57,7 +52,6 @@ const AdminPanel: React.FC<AdminPanelProps> = ({ onBack }) => {
   useEffect(() => {
     if (isAuthenticated) {
       loadPlayers();
-      loadVoteSummary();
       loadPeladas();
     }
   }, [isAuthenticated]);
@@ -94,16 +88,6 @@ const AdminPanel: React.FC<AdminPanelProps> = ({ onBack }) => {
       showError('Não foi possível carregar o cadastro.', e);
     } finally {
       setIsLoading(false);
-    }
-  };
-
-  const loadVoteSummary = async () => {
-    try {
-      const votes = await votesDb.getAllVotes();
-      setVoteSummary(summarizeVotes(votes));
-      setVotersCount(countVoters(votes));
-    } catch (e) {
-      console.error('Não foi possível carregar os votos', e);
     }
   };
 
@@ -293,42 +277,6 @@ const AdminPanel: React.FC<AdminPanelProps> = ({ onBack }) => {
     });
   };
 
-  const voteUpdatesFor = (summary: VoteSummary): Partial<Player> => {
-    const updates: Partial<Player> = { level: levelFromAverage(summary.avgLevel) };
-    if (summary.topPosition) updates.position = summary.topPosition;
-    return updates;
-  };
-
-  const handleApplyVote = (player: Player, summary: VoteSummary) =>
-    run('Não foi possível aplicar a votação.', async () => {
-      const updates = voteUpdatesFor(summary);
-      await db.updatePlayer(player.id, updates);
-      setPlayers(prev => prev.map(p => (p.id === player.id ? { ...p, ...updates } : p)));
-    });
-
-  // Aplica a média dos votos (arredondada ao inteiro mais próximo, igual ao "aplicar ao cadastro"
-  // individual) a todo jogador que tenha ao menos 1 voto. Quem não recebeu voto fica intocado.
-  const handleApplyAllVotes = () => {
-    // Só jogadores que ainda existem no cadastro (votos de jogadores excluídos são ignorados).
-    const existingIds = new Set(players.map(p => p.id));
-    const entries = Object.entries(voteSummary).filter(([playerId]) => existingIds.has(playerId));
-    if (entries.length === 0) return;
-    if (!confirm(`Isso vai atualizar nível e posição de ${entries.length} jogador(es) com base na média dos votos (arredondada ao inteiro mais próximo). Continuar?`)) return;
-
-    run('Não foi possível aplicar a votação.', async () => {
-      await db.updatePlayers(entries.map(([id, summary]) => ({ id, data: voteUpdatesFor(summary) })));
-      await loadPlayers();
-    });
-  };
-
-  const handleClearVotes = () => {
-    if (!confirm('Isso vai apagar TODOS os votos registrados. Use antes de começar uma nova rodada de levantamento. Continuar?')) return;
-    run('Não foi possível zerar os votos.', async () => {
-      await votesDb.clearAllVotes();
-      await loadVoteSummary();
-    });
-  };
-
   // Aceita duas formas de linha:
   //   "Nome Número"  -> usa o número como código oficial do jogador
   //   "Nome"         -> gera o próximo código oficial disponível (mesma sequência do cadastro manual, a partir de 001)
@@ -461,20 +409,10 @@ const AdminPanel: React.FC<AdminPanelProps> = ({ onBack }) => {
         </div>
       </div>
 
-      <VotingLinksSection
-        players={players}
-        votedPlayersCount={Object.keys(voteSummary).length}
-        votersCount={votersCount}
-        isBusy={isBusy}
-        run={run}
-        onApplyAll={handleApplyAllVotes}
-        onClearVotes={handleClearVotes}
-      />
-
       <BackupSection
         isBusy={isBusy}
         run={run}
-        onRestored={() => Promise.all([loadPlayers(), loadPeladas(), loadVoteSummary()]).then(() => undefined)}
+        onRestored={() => Promise.all([loadPlayers(), loadPeladas()]).then(() => undefined)}
       />
 
       {/* PELADAS E RANKING */}
@@ -695,7 +633,6 @@ const AdminPanel: React.FC<AdminPanelProps> = ({ onBack }) => {
             </div>
           )}
           {!isLoading && sortedPlayers.map(p => {
-            const summary = voteSummary[p.id];
             return (
             <div key={p.id} className={`p-4 flex items-center justify-between transition-colors group ${editingId === p.id ? 'bg-blue-900/20 border-l-2 border-blue-500' : 'hover:bg-slate-800/50'}`}>
 
@@ -735,23 +672,6 @@ const AdminPanel: React.FC<AdminPanelProps> = ({ onBack }) => {
                       <span className="bg-slate-800 px-1.5 rounded">{p.position}</span>
                       <span className="text-slate-700">•</span>
                       <span className={getLevelColor(p.level)}>Nível {p.level}</span>
-                      {summary && (
-                        <>
-                          <span className="text-slate-700">•</span>
-                          <span className="text-yellow-500 normal-case font-semibold flex items-center gap-1">
-                            <i className="fa-solid fa-square-poll-vertical"></i>
-                            {summary.voteCount} voto(s): média {summary.avgLevel.toFixed(1)} • {summary.topPosition}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleApplyVote(p, summary)}
-                            disabled={isBusy}
-                            className="text-blue-400 hover:text-blue-300 normal-case underline"
-                          >
-                            aplicar ao cadastro
-                          </button>
-                        </>
-                      )}
                     </div>
                   </div>
                 )}

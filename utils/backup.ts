@@ -1,7 +1,7 @@
 import { collection, doc, getDocs, DocumentData } from 'firebase/firestore/lite';
 import { firestore, commitInChunks, BatchOp } from './firebase';
 
-export const BACKUP_COLLECTIONS = ['players', 'peladas', 'votes', 'voterLinks'] as const;
+export const BACKUP_COLLECTIONS = ['players', 'peladas'] as const;
 export type BackupCollection = (typeof BACKUP_COLLECTIONS)[number];
 // Jogadores e peladas são obrigatórios; as demais entram no backup se as regras do Firestore permitirem lê-las.
 const REQUIRED_COLLECTIONS: BackupCollection[] = ['players', 'peladas'];
@@ -9,8 +9,6 @@ const REQUIRED_COLLECTIONS: BackupCollection[] = ['players', 'peladas'];
 export const COLLECTION_LABELS: Record<BackupCollection, string> = {
   players: 'jogadores',
   peladas: 'peladas',
-  votes: 'votos',
-  voterLinks: 'links de votação',
 };
 
 export interface BackupDoc {
