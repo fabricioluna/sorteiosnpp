@@ -1,107 +1,90 @@
-import {
-  collection,
-  getDocs,
-  addDoc,
-  updateDoc,
-  deleteDoc,
-  doc,
-  writeBatch,
-} from 'firebase/firestore';
-import { firestore } from './firebase';
+import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore/lite';
+import { firestore, commitInChunks } from './firebase';
 import { Player } from '../types';
 
 const PLAYERS_COLLECTION = 'players';
+const playersCol = () => collection(firestore, PLAYERS_COLLECTION);
 
-const generateCode = (existingPlayers: Player[]): string => {
-  const codes = existingPlayers
-    .map(p => parseInt(p.code, 10))
-    .filter(n => !isNaN(n));
+type NewPlayer = Pick<Player, 'name' | 'position' | 'level'>;
+type NewPlayerWithCode = NewPlayer & Pick<Player, 'code'>;
 
-  if (codes.length === 0) return '001';
-
-  const maxCode = Math.max(...codes);
-  const nextCode = maxCode + 1;
-
-  return nextCode.toString().padStart(3, '0');
+// Próximo código livre (maior código existente + 1), no formato de 3 dígitos.
+export const nextCode = (usedCodes: Iterable<string>): string => {
+  let max = 0;
+  for (const c of usedCodes) {
+    const n = parseInt(c, 10);
+    if (!isNaN(n) && n > max) max = n;
+  }
+  return String(max + 1).padStart(3, '0');
 };
 
+const newPlayerData = (p: NewPlayerWithCode) => ({
+  code: p.code,
+  name: p.name.trim(),
+  position: p.position,
+  level: p.level,
+  redCards: 0,
+  goals: 0,
+  yellowCards: 0,
+  titles: 0,
+});
+
 export const db = {
+  // Lança erro em caso de falha (em vez de devolver lista vazia): uma lista vazia "falsa" fazia
+  // o próximo cadastro receber o código 001 de novo e a importação aceitar códigos duplicados.
   getAllPlayers: async (): Promise<Player[]> => {
-    try {
-      const snapshot = await getDocs(collection(firestore, PLAYERS_COLLECTION));
-      return snapshot.docs.map(d => ({ ...(d.data() as Omit<Player, 'id'>), id: d.id }));
-    } catch (e) {
-      console.error('Erro ao ler banco de dados', e);
-      return [];
-    }
+    const snapshot = await getDocs(playersCol());
+    return snapshot.docs.map(d => {
+      const data = d.data() as Omit<Player, 'id'>;
+      return {
+        ...data,
+        id: d.id,
+        goals: data.goals ?? 0,
+        redCards: data.redCards ?? 0,
+        yellowCards: data.yellowCards ?? 0,
+        titles: data.titles ?? 0,
+      };
+    });
   },
 
-  addPlayer: async (player: Omit<Player, 'id' | 'code' | 'redCards' | 'goals'>): Promise<Player> => {
-    const players = await db.getAllPlayers();
-
-    const newPlayerData = {
-      code: generateCode(players),
-      name: player.name,
-      position: player.position,
-      level: player.level,
-      redCards: 0,
-      goals: 0,
-      yellowCards: 0,
-      titles: 0,
-    };
-
-    const docRef = await addDoc(collection(firestore, PLAYERS_COLLECTION), newPlayerData);
-    return { ...newPlayerData, id: docRef.id };
+  // `existingPlayers` evita reler o cadastro inteiro quando quem chama já tem a lista em mãos.
+  addPlayer: async (player: NewPlayer, existingPlayers?: Player[]): Promise<Player> => {
+    const players = existingPlayers ?? (await db.getAllPlayers());
+    return db.addPlayerWithCode({ ...player, code: nextCode(players.map(p => p.code)) });
   },
 
-  // Cria um jogador com código explícito (em vez de gerado automaticamente).
-  // Usado pela importação em lote. Não valida duplicidade — quem chama deve checar antes.
-  addPlayerWithCode: async (player: Omit<Player, 'id' | 'redCards' | 'goals'>): Promise<Player> => {
-    const newPlayerData = {
-      code: player.code,
-      name: player.name,
-      position: player.position,
-      level: player.level,
-      redCards: 0,
-      goals: 0,
-      yellowCards: 0,
-      titles: 0,
-    };
+  // Cria um jogador com código explícito. Não valida duplicidade — quem chama deve checar antes.
+  addPlayerWithCode: async (player: NewPlayerWithCode): Promise<Player> => {
+    const data = newPlayerData(player);
+    const docRef = await addDoc(playersCol(), data);
+    return { ...data, id: docRef.id };
+  },
 
-    const docRef = await addDoc(collection(firestore, PLAYERS_COLLECTION), newPlayerData);
-    return { ...newPlayerData, id: docRef.id };
+  // Cria vários jogadores de uma vez (em lote, numa única ida ao servidor por 450 jogadores).
+  addPlayersWithCodes: async (players: NewPlayerWithCode[]): Promise<void> => {
+    await commitInChunks(players.map(p => ({ type: 'set', ref: doc(playersCol()), data: newPlayerData(p) })));
   },
 
   updatePlayer: async (id: string, updates: Partial<Omit<Player, 'id' | 'code'>>): Promise<void> => {
     await updateDoc(doc(firestore, PLAYERS_COLLECTION, id), updates);
   },
 
+  updatePlayers: async (updates: { id: string; data: Partial<Omit<Player, 'id' | 'code'>> }[]): Promise<void> => {
+    await commitInChunks(updates.map(u => ({ type: 'update', ref: doc(firestore, PLAYERS_COLLECTION, u.id), data: u.data })));
+  },
+
   deletePlayer: async (id: string): Promise<void> => {
     await deleteDoc(doc(firestore, PLAYERS_COLLECTION, id));
   },
 
-  findByName: async (name: string): Promise<Player | undefined> => {
-    const players = await db.getAllPlayers();
-    return players.find(p => p.name.toLowerCase() === name.toLowerCase());
-  },
-
-  findByCode: async (code: string): Promise<Player | undefined> => {
-    const players = await db.getAllPlayers();
-    return players.find(p => p.code === code);
-  },
-
   clearAll: async (): Promise<void> => {
-    const snapshot = await getDocs(collection(firestore, PLAYERS_COLLECTION));
-    const batch = writeBatch(firestore);
-    snapshot.docs.forEach(d => batch.delete(d.ref));
-    await batch.commit();
+    const snapshot = await getDocs(playersCol());
+    await commitInChunks(snapshot.docs.map(d => ({ type: 'delete', ref: d.ref })));
   },
 
   // Zera só o(s) campo(s) agregados indicados em todo jogador — nunca mexe no histórico de peladas.
   resetPlayerStats: async (fields: Partial<Pick<Player, 'titles' | 'goals' | 'yellowCards' | 'redCards'>>): Promise<void> => {
-    const snapshot = await getDocs(collection(firestore, PLAYERS_COLLECTION));
-    const batch = writeBatch(firestore);
-    snapshot.docs.forEach(d => batch.update(d.ref, fields));
-    await batch.commit();
+    const snapshot = await getDocs(playersCol());
+    await commitInChunks(snapshot.docs.map(d => ({ type: 'update', ref: d.ref, data: fields })));
   },
 };

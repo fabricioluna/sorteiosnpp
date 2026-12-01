@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Player } from '../types';
 import { db } from '../utils/database';
+import { errorMessage } from '../utils/format';
 
 type Tab = 'titles' | 'goals' | 'cards';
 
@@ -21,12 +22,13 @@ const RankingPage: React.FC = () => {
   const [players, setPlayers] = useState<Player[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [tab, setTab] = useState<Tab>('titles');
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
-    db.getAllPlayers().then(all => {
-      setPlayers(all);
-      setIsLoading(false);
-    });
+    db.getAllPlayers()
+      .then(setPlayers)
+      .catch(e => setLoadError(errorMessage(e)))
+      .finally(() => setIsLoading(false));
   }, []);
 
   const statValue = (p: Player) => {
@@ -35,9 +37,18 @@ const RankingPage: React.FC = () => {
     return (p.yellowCards ?? 0) + (p.redCards ?? 0);
   };
 
-  const ranked = [...players]
-    .filter(p => statValue(p) > 0)
-    .sort((a, b) => statValue(b) - statValue(a));
+  // Desempate: nos cartões, quem tem mais vermelhos fica à frente; depois, ordem alfabética.
+  const ranked = useMemo(
+    () =>
+      players
+        .filter(p => statValue(p) > 0)
+        .sort((a, b) =>
+          statValue(b) - statValue(a) ||
+          (tab === 'cards' ? (b.redCards ?? 0) - (a.redCards ?? 0) : 0) ||
+          a.name.localeCompare(b.name)
+        ),
+    [players, tab]
+  );
 
   return (
     <div className="animate-in fade-in duration-300 pb-12">
@@ -61,6 +72,11 @@ const RankingPage: React.FC = () => {
       <div className="max-w-md mx-auto">
         {isLoading ? (
           <div className="text-center text-slate-500 py-12"><i className="fa-solid fa-spinner fa-spin text-3xl"></i></div>
+        ) : loadError ? (
+          <div className="text-center text-red-400 py-12 text-sm">
+            <i className="fa-solid fa-triangle-exclamation text-3xl mb-3 block"></i>
+            Não foi possível carregar o ranking. {loadError}
+          </div>
         ) : ranked.length === 0 ? (
           <div className="text-center text-slate-500 py-12">
             <i className="fa-solid fa-chart-simple text-4xl mb-3 block"></i>

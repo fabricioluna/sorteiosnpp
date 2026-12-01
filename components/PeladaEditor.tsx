@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Pelada, PeladaPlayerResult } from '../types';
 import { peladasDb } from '../utils/peladas';
+import { formatDate, errorMessage } from '../utils/format';
 
 interface PeladaEditorProps {
   pelada: Pelada;
@@ -9,8 +10,6 @@ interface PeladaEditorProps {
 }
 
 type ResultsMap = Record<string, Pick<PeladaPlayerResult, 'goals' | 'yellowCards' | 'redCards'>>;
-
-const formatDate = (date: string) => date.split('-').reverse().join('/');
 
 const PeladaEditor: React.FC<PeladaEditorProps> = ({ pelada, onBack, onSaved }) => {
   const [championTeamId, setChampionTeamId] = useState<number | undefined>(pelada.championTeamId);
@@ -26,7 +25,7 @@ const PeladaEditor: React.FC<PeladaEditorProps> = ({ pelada, onBack, onSaved }) 
   const updateResult = (playerId: string, field: keyof ResultsMap[string], value: number) => {
     setResults(prev => ({
       ...prev,
-      [playerId]: { ...prev[playerId], [field]: Math.max(0, value) },
+      [playerId]: { ...prev[playerId], [field]: Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0 },
     }));
   };
 
@@ -39,6 +38,9 @@ const PeladaEditor: React.FC<PeladaEditorProps> = ({ pelada, onBack, onSaved }) 
     try {
       await peladasDb.saveResult(pelada.date, championTeamId, results);
       onSaved();
+    } catch (e) {
+      console.error('Erro ao salvar resultado', e);
+      alert(`Não foi possível salvar o resultado. Nada foi alterado no ranking.\n\n${errorMessage(e)}`);
     } finally {
       setIsSaving(false);
     }

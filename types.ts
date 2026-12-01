@@ -28,12 +28,21 @@ export type AppStep = 'input' | 'preview' | 'classify' | 'groups' | 'results';
 
 // Voto de um jogador sobre o nível/posição de outro jogador (levantamento para a diretoria)
 export interface Vote {
-  id: string; // `${playerId}_${voterKey}`
-  playerId: string;
+  id: string; // `${playerId}__${voterId}` (votos antigos: `${playerId}_${nome-normalizado}`)
+  playerId: string; // jogador avaliado
+  voterId?: string; // jogador que votou (via link pessoal); ausente em votos antigos por nome digitado
   voterName: string;
   level: number; // 1 a 5
   position: Position;
   updatedAt: number;
+}
+
+// Link pessoal de votação. O id do documento no Firestore é o próprio token (aleatório).
+export interface VoterLink {
+  token: string;
+  playerId: string;
+  playerName: string;
+  createdAt: number;
 }
 
 // Resultado de um jogador dentro de uma pelada específica.
