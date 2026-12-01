@@ -4,6 +4,8 @@ import { balanceTeams, balanceTeamsByGroups, recommendDrawLevels, CHAMPION_TEAM_
 import { db } from './utils/database';
 import { peladasDb, getDrawAdjustment } from './utils/peladas';
 import { findInRoster } from './utils/roster';
+import { hasSavedSpecialState } from './utils/specialStorage';
+import { SHARE_VIEW } from './utils/specialShare';
 import { parseConvocationList, ParsedConvocationLine } from './utils/whatsappParser';
 import { POSITIONS, getLevelColor, todayLocal, formatDate, errorMessage, copyToClipboard } from './utils/format';
 import { checkAdminPassword, isAdminSession } from './utils/auth';
@@ -15,6 +17,7 @@ import QuickRegisterRow from './components/QuickRegisterRow';
 const AdminPanel = lazy(() => import('./components/AdminPanel'));
 const RankingPage = lazy(() => import('./components/RankingPage'));
 const SpecialDraw = lazy(() => import('./components/SpecialDraw'));
+const SpecialDrawView = lazy(() => import('./components/SpecialDrawView'));
 
 const logoSnpp = '/logosnpp.webp';
 const MAX_CHAMPIONS = TEAM_SIZE;
@@ -113,7 +116,17 @@ const ScreenFallback = () => (
 );
 
 const App: React.FC = () => {
-  const [currentView, setCurrentView] = useState<'sorteio' | 'admin' | 'especial'>('sorteio');
+  // A tela do sorteio especial tem endereço próprio (?view=especial): atualizar a página não tira o usuário dela.
+  const [currentView, setCurrentView] = useState<'sorteio' | 'admin' | 'especial'>(VIEW_PARAM === 'especial' ? 'especial' : 'sorteio');
+  const openView = (view: 'sorteio' | 'especial') => {
+    window.history.pushState(null, '', view === 'especial' ? '?view=especial' : window.location.pathname);
+    setCurrentView(view);
+  };
+  useEffect(() => {
+    const onPopState = () => setCurrentView(new URLSearchParams(window.location.search).get('view') === 'especial' ? 'especial' : 'sorteio');
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
   const [players, setPlayers] = useState<Player[]>(() => loadJson<Player[]>(STORAGE_KEYS.players, []));
   const [step, setStep] = useState<AppStep>(() => loadInitialStep(loadJson<Player[]>(STORAGE_KEYS.players, [])));
   const [teams, setTeams] = useState<Team[]>(() => loadJson<Team[]>(STORAGE_KEYS.teams, []));
@@ -490,13 +503,13 @@ const App: React.FC = () => {
 
   const positions = POSITIONS;
 
-  if (VIEW_PARAM === 'ranking' || currentView === 'admin' || currentView === 'especial') {
-    const isAdmin = VIEW_PARAM !== 'ranking';
+  if (VIEW_PARAM === 'ranking' || VIEW_PARAM === SHARE_VIEW || currentView === 'admin' || currentView === 'especial') {
+    const isAdmin = VIEW_PARAM !== 'ranking' && VIEW_PARAM !== SHARE_VIEW;
     return (
       <div className="min-h-screen bg-[#020617] text-gray-100 font-inter p-4">
         <div className={`${isAdmin ? 'max-w-4xl' : 'max-w-2xl'} mx-auto`}>
           <Suspense fallback={<ScreenFallback />}>
-            {VIEW_PARAM === 'ranking' ? <RankingPage /> : currentView === 'especial' ? <SpecialDraw onBack={() => setCurrentView('sorteio')} /> : <AdminPanel onBack={() => setCurrentView('sorteio')} />}
+            {VIEW_PARAM === 'ranking' ? <RankingPage /> : VIEW_PARAM === SHARE_VIEW ? <SpecialDrawView /> : currentView === 'especial' ? <SpecialDraw onBack={() => openView('sorteio')} /> : <AdminPanel onBack={() => setCurrentView('sorteio')} />}
           </Suspense>
         </div>
       </div>
@@ -678,8 +691,9 @@ const App: React.FC = () => {
               <textarea className="w-full h-48 p-4 bg-slate-950 border-2 border-slate-800 rounded-xl focus:ring-2 focus:ring-orange-500 focus:border-transparent outline-none resize-none font-mono text-sm text-gray-200 placeholder-slate-700" placeholder="Cole a lista completa..." value={rawText} onChange={(e) => setRawText(e.target.value)} />
             </div>
             <button onClick={handleGenerateList} disabled={!rawText.trim() || busy} className="w-full py-4 bg-orange-500 hover:bg-orange-600 disabled:bg-slate-800 disabled:text-slate-600 text-white font-bold rounded-xl shadow-lg shadow-orange-500/20 transition-all active:scale-95 flex items-center justify-center gap-2">INICIAR CONVOCAÇÃO <i className={`fa-solid ${busy ? 'fa-spinner fa-spin' : 'fa-arrow-right'}`}></i></button>
-            <button onClick={() => setCurrentView('especial')} className="w-full mt-3 py-3 bg-slate-800 hover:bg-purple-600 text-purple-300 hover:text-white font-bold rounded-xl border border-purple-500/30 transition-all flex items-center justify-center gap-2 text-sm">
+            <button onClick={() => openView('especial')} className="w-full mt-3 py-3 bg-slate-800 hover:bg-purple-600 text-purple-300 hover:text-white font-bold rounded-xl border border-purple-500/30 transition-all flex items-center justify-center gap-2 text-sm">
               <i className="fa-solid fa-wand-magic-sparkles"></i> SORTEIO ESPECIAL
+              {hasSavedSpecialState() && <span className="text-[10px] bg-purple-600 text-white px-2 py-0.5 rounded-full">em andamento</span>}
             </button>
           </div>
         )}
