@@ -1,6 +1,6 @@
 # O Show Não Pode Parar — Sorteador de Times
 
-App web para sortear times equilibrados da pelada, com cadastro de atletas, votação de nível,
+App web para sortear times equilibrados da pelada, com cadastro de atletas,
 histórico de peladas e ranking (títulos, gols e cartões). Dados no Firebase Firestore.
 
 ## Rodar localmente
@@ -20,7 +20,7 @@ npm run test:watch  # roda de novo a cada alteração
 ```
 
 Cobrem o sorteio (equilíbrio, tamanhos de time, campeões), o leitor de listas do WhatsApp, os
-cálculos do ranking (salvar/corrigir/excluir pelada), a votação e a validação de backup.
+cálculos do ranking (salvar/corrigir/excluir pelada), o sorteio especial e a validação de backup.
 
 ## Build de produção
 
@@ -33,7 +33,7 @@ npm run preview   # serve o build em http://localhost:4173
 
 - `/` — sorteio (colar lista do WhatsApp → conferir → classificar → grupos de nível → times)
 - `/?view=ranking` — ranking público
-- `/?view=votacao&t=<código>` — votação pelo link pessoal de cada jogador (gerado no Admin)
+- Botão **Sorteio Especial** (tela inicial) — times e goleiros com quantidade de jogadores, times e estrelas (1 a 10) à escolha
 - Botão **Admin** — cadastro, importação, peladas, revisão de níveis
 
 ## App instalável (PWA)
@@ -44,18 +44,18 @@ de `pwa/sw.js`: as telas abrem mesmo sem internet (os dados continuam vindo ao v
 ## Estrutura
 
 - `App.tsx` — fluxo do sorteio
-- `components/` — telas (Admin, Ranking, Votação, editor de pelada) e componentes de UI
+- `components/` — telas (Admin, Ranking, Sorteio Especial, editor de pelada) e componentes de UI
 - `utils/sorting.ts` — algoritmos de sorteio (5 jogadores por time; nº de times = jogadores ÷ 5)
 - `utils/peladas.ts` — histórico de peladas (gravações em transações atômicas)
 - `utils/peladaStats.ts` — cálculos do ranking, sem acesso ao banco (testados)
 - `utils/backup.ts` — exportar/restaurar o banco em JSON
-- `utils/database.ts`, `utils/votes.ts` — jogadores, votos e links pessoais de votação
+- `utils/specialDraw.ts` — sorteio especial (times por estrelas e sorteio de goleiros)
+- `utils/database.ts` — jogadores
 - `utils/whatsappParser.ts` — leitura tolerante das listas coladas do WhatsApp
 
 ## Regras do Firestore
 
-As coleções usadas são `players`, `peladas`, `votes` e `voterLinks` (links pessoais de votação).
-As regras do projeto precisam permitir leitura e escrita em todas elas.
+As coleções usadas são `players` e `peladas`. As regras do projeto precisam permitir leitura e escrita nelas.
 
 ## Segurança
 

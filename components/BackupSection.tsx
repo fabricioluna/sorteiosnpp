@@ -61,7 +61,7 @@ const BackupSection: React.FC<BackupSectionProps> = ({ isBusy, run, onRestored }
         <i className="fa-solid fa-shield-halved"></i> Backup
       </h3>
       <p className="text-xs text-slate-500 mb-3">
-        Baixa um arquivo com todo o banco (jogadores, peladas, votos e links). Guarde no Drive ou no celular — se algo for apagado
+        Baixa um arquivo com todo o banco (jogadores e peladas). Guarde no Drive ou no celular — se algo for apagado
         por engano, dá para voltar exatamente a esse ponto.
       </p>
       <p className={`text-xs mb-4 font-bold ${isStale ? 'text-yellow-400' : 'text-slate-400'}`}>

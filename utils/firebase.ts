@@ -19,7 +19,7 @@ const app = initializeApp(firebaseConfig);
 export const firestore = getFirestore(app);
 
 // O Firestore limita cada batch a 500 operações. Divide em lotes para operações em massa
-// (zerar votos, zerar cadastro, recalcular estatísticas) não falharem quando a coleção crescer.
+// (zerar cadastro, recalcular estatísticas) não falharem quando a coleção crescer.
 const BATCH_LIMIT = 450;
 
 export type BatchOp =

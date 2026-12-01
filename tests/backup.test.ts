@@ -9,7 +9,6 @@ const valid = () => ({
     players: [{ id: 'p1', data: { name: 'João', code: '007', level: 3 } }],
     peladas: [{ id: '2026-11-30', data: { status: 'pendente', teams: [] } }],
     votes: [],
-    voterLinks: [],
   },
 });
 
@@ -17,15 +16,11 @@ describe('parseBackup', () => {
   it('aceita um backup válido', () => {
     const b = parseBackup(valid());
     expect(b.collections.players).toHaveLength(1);
-    expect(b.collections.votes).toEqual([]);
   });
 
-  it('coleção opcional ausente fica fora (não será tocada na restauração)', () => {
-    const raw = valid();
-    delete (raw.collections as Record<string, unknown>).voterLinks;
-    const b = parseBackup(raw);
-    expect('voterLinks' in b.collections).toBe(false);
-    expect(b.collections.votes).toEqual([]);
+  it('ignora coleções que o app não usa mais (ex: votos de backups antigos)', () => {
+    const b = parseBackup(valid());
+    expect(Object.keys(b.collections).sort()).toEqual(['peladas', 'players']);
   });
 
   it('exige jogadores e peladas', () => {
