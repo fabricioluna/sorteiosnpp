@@ -34,6 +34,8 @@ npm run preview   # serve o build em http://localhost:4173
 - `/` — sorteio (colar lista do WhatsApp → conferir → classificar → grupos de nível → times)
 - `/?view=ranking` — ranking público
 - Botão **Sorteio Especial** (tela inicial) — times e goleiros com quantidade de jogadores, times e estrelas (1 a 10) à escolha
+  - o andamento fica salvo no aparelho por 24h (atualizar a página ou perder a conexão não perde nada); **Limpar Tudo** apaga
+  - **Copiar link para conferência**: gera um link só de leitura (`/?view=confira#d=...`) com o resultado dentro do próprio link, sem banco de dados
 - Botão **Admin** — cadastro, importação, peladas, revisão de níveis
 
 ## App instalável (PWA)
@@ -49,7 +51,7 @@ de `pwa/sw.js`: as telas abrem mesmo sem internet (os dados continuam vindo ao v
 - `utils/peladas.ts` — histórico de peladas (gravações em transações atômicas)
 - `utils/peladaStats.ts` — cálculos do ranking, sem acesso ao banco (testados)
 - `utils/backup.ts` — exportar/restaurar o banco em JSON
-- `utils/specialDraw.ts` — sorteio especial (times por estrelas e sorteio de goleiros)
+- `utils/specialDraw.ts` — sorteio especial (times por estrelas e sorteio de goleiros); `specialStorage.ts` (cache de 24h) e `specialShare.ts` (link de conferência)
 - `utils/database.ts` — jogadores
 - `utils/whatsappParser.ts` — leitura tolerante das listas coladas do WhatsApp
 

@@ -1,16 +1,15 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { parseConvocationList } from '../utils/whatsappParser';
 import { findInRoster } from '../utils/roster';
 import { db } from '../utils/database';
 import { copyToClipboard, errorMessage } from '../utils/format';
+import SpecialTeamCards from './SpecialTeamCards';
+import { loadSpecialState, saveSpecialState, clearSpecialState, SpecialStage } from '../utils/specialStorage';
+import { toSharedDraw, encodeSharedDraw, shareUrlFor } from '../utils/specialShare';
 import {
   SpecialPlayer, SpecialTeam, GoalkeeperDraw, MAX_STARS_LIMIT,
   clampStars, defaultGuestStars, toSpecialPlayer, validateConfig, drawSpecialTeams, drawGoalkeepers, specialTeamsText,
 } from '../utils/specialDraw';
-
-type Stage = 'setup' | 'review' | 'result';
-
-const TEAM_HEADER_COLORS = ['bg-blue-800', 'bg-orange-600', 'bg-slate-700', 'bg-yellow-600', 'bg-emerald-700', 'bg-purple-700'];
 
 const toInt = (v: string): number => (/^\d+$/.test(v.trim()) ? parseInt(v, 10) : NaN);
 
@@ -31,27 +30,45 @@ const NumberField: React.FC<{
   </label>
 );
 
-const Stars: React.FC<{ value: number }> = ({ value }) => (
-  <span className="text-orange-400 font-bold whitespace-nowrap">{value}<i className="fa-solid fa-star ml-0.5 text-[10px]"></i></span>
-);
-
 const SpecialDraw: React.FC<{ onBack: () => void }> = ({ onBack }) => {
-  const [stage, setStage] = useState<Stage>('setup');
-  const [playerCountText, setPlayerCountText] = useState('');
-  const [teamCountText, setTeamCountText] = useState('');
-  const [maxStars, setMaxStars] = useState(5);
-  const [useGoalkeepers, setUseGoalkeepers] = useState(false);
-  const [goalkeeperCountText, setGoalkeeperCountText] = useState('');
-  const [rawText, setRawText] = useState('');
+  // Retoma o que foi salvo nas últimas 24h (lido uma vez, de forma síncrona).
+  const saved = useRef(loadSpecialState()).current;
+  const [stage, setStage] = useState<SpecialStage>(saved?.stage ?? 'setup');
+  const [playerCountText, setPlayerCountText] = useState(saved?.playerCountText ?? '');
+  const [teamCountText, setTeamCountText] = useState(saved?.teamCountText ?? '');
+  const [maxStars, setMaxStars] = useState(saved?.maxStars ?? 5);
+  const [useGoalkeepers, setUseGoalkeepers] = useState(saved?.useGoalkeepers ?? false);
+  const [goalkeeperCountText, setGoalkeeperCountText] = useState(saved?.goalkeeperCountText ?? '');
+  const [rawText, setRawText] = useState(saved?.rawText ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [players, setPlayers] = useState<SpecialPlayer[]>([]);
+  const [players, setPlayers] = useState<SpecialPlayer[]>(saved?.players ?? []);
   const [newName, setNewName] = useState('');
-  const [teams, setTeams] = useState<SpecialTeam[]>([]);
-  const [goalkeeperNames, setGoalkeeperNames] = useState<string[]>([]);
-  const [goalkeeperDraw, setGoalkeeperDraw] = useState<GoalkeeperDraw | null>(null);
+  const [teams, setTeams] = useState<SpecialTeam[]>(saved?.teams ?? []);
+  const [goalkeeperNames, setGoalkeeperNames] = useState<string[]>(saved?.goalkeeperNames ?? []);
+  const [goalkeeperDraw, setGoalkeeperDraw] = useState<GoalkeeperDraw | null>(saved?.goalkeeperDraw ?? null);
   const [copied, setCopied] = useState(false);
+  const [shareUrl, setShareUrl] = useState<string | null>(null);
+  const [linkCopied, setLinkCopied] = useState(false);
+
+  // Salva a cada alteração (as 24h contam da última mexida). Tela vazia não ocupa espaço.
+  useEffect(() => {
+    const untouched = stage === 'setup' && !playerCountText && !teamCountText && !rawText && !useGoalkeepers;
+    if (untouched) { clearSpecialState(); return; }
+    saveSpecialState({
+      stage, playerCountText, teamCountText, maxStars, useGoalkeepers, goalkeeperCountText, rawText,
+      players, teams, goalkeeperNames, goalkeeperDraw,
+    });
+  }, [stage, playerCountText, teamCountText, maxStars, useGoalkeepers, goalkeeperCountText, rawText, players, teams, goalkeeperNames, goalkeeperDraw]);
+
+  // Link de conferência: sempre reflete o resultado atual (inclusive os goleiros, depois de sorteados).
+  useEffect(() => {
+    if (stage !== 'result' || teams.length === 0) { setShareUrl(null); return; }
+    let alive = true;
+    encodeSharedDraw(toSharedDraw(teams, goalkeeperDraw, maxStars)).then(p => { if (alive) setShareUrl(shareUrlFor(p)); });
+    return () => { alive = false; };
+  }, [stage, teams, goalkeeperDraw, maxStars]);
 
   const playerCount = toInt(playerCountText);
   const teamCount = toInt(teamCountText);
@@ -120,16 +137,40 @@ const SpecialDraw: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     }
   };
 
-  const averages = useMemo(() => teams.map(t => (t.players.length ? t.totalStars / t.players.length : 0)), [teams]);
+  const copyLink = async () => {
+    if (!shareUrl) return;
+    if (await copyToClipboard(shareUrl)) {
+      setLinkCopied(true);
+      setTimeout(() => setLinkCopied(false), 2000);
+    } else {
+      prompt('Copie o link:', shareUrl);
+    }
+  };
+
+  const clearAll = () => {
+    if (!confirm('Apagar tudo do sorteio especial (configuração, lista, estrelas, times e goleiros)? Links já enviados continuam funcionando.')) return;
+    clearSpecialState();
+    setStage('setup');
+    setPlayerCountText(''); setTeamCountText(''); setMaxStars(5);
+    setUseGoalkeepers(false); setGoalkeeperCountText(''); setRawText('');
+    setPlayers([]); setNewName(''); setTeams([]);
+    setGoalkeeperNames([]); setGoalkeeperDraw(null);
+    setError(null);
+  };
 
   const header = (title: string, onLeft: () => void, leftLabel: string) => (
-    <div className="flex items-center justify-between mb-6 gap-3">
+    <div className="flex items-center justify-between mb-6 gap-3 flex-wrap">
       <h2 className="text-xl font-bold text-purple-400 flex items-center gap-2">
         <i className="fa-solid fa-wand-magic-sparkles"></i> {title}
       </h2>
-      <button onClick={onLeft} className="bg-slate-800 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-slate-700 flex-none">
-        <i className="fa-solid fa-arrow-left mr-2"></i> {leftLabel}
-      </button>
+      <div className="flex items-center gap-3">
+        <button onClick={clearAll} className="text-slate-500 hover:text-red-400 text-xs font-bold uppercase tracking-widest flex items-center gap-1 transition-colors">
+          <i className="fa-solid fa-trash"></i> Limpar Tudo
+        </button>
+        <button onClick={onLeft} className="bg-slate-800 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-slate-700 flex-none">
+          <i className="fa-solid fa-arrow-left mr-2"></i> {leftLabel}
+        </button>
+      </div>
     </div>
   );
 
@@ -287,32 +328,16 @@ const SpecialDraw: React.FC<{ onBack: () => void }> = ({ onBack }) => {
           <button onClick={copyResult} className="px-4 py-2 bg-green-600 hover:bg-green-500 text-white font-bold rounded-lg text-sm flex items-center gap-2">
             <i className={copied ? 'fa-solid fa-check' : 'fa-brands fa-whatsapp'}></i> {copied ? 'Copiado!' : 'Copiar times'}
           </button>
+          <button onClick={copyLink} disabled={!shareUrl} className="px-4 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white font-bold rounded-lg text-sm flex items-center gap-2">
+            <i className={linkCopied ? 'fa-solid fa-check' : 'fa-solid fa-link'}></i> {linkCopied ? 'Link copiado!' : 'Copiar link para conferência'}
+          </button>
         </div>
+        <p className="text-[11px] text-slate-600 mt-3">
+          O link abre uma página só de leitura com este sorteio (sem precisar de login). Se sortear os goleiros ou sortear de novo, copie o link outra vez.
+        </p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
-        {teams.map((t, i) => (
-          <div key={t.id} className="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden">
-            <div className={`${TEAM_HEADER_COLORS[i % TEAM_HEADER_COLORS.length]} px-4 py-3 flex justify-between items-center`}>
-              <span className="font-black uppercase tracking-wider text-white">{t.name}</span>
-              <span className="text-xs text-white/80 font-bold">{t.totalStars}★ · média {averages[i].toFixed(1)}</span>
-            </div>
-            {goalkeeperDraw?.byTeam && (
-              <div className="px-4 py-2 bg-purple-500/10 border-b border-purple-500/30 text-sm text-purple-200 font-bold">
-                <i className="fa-solid fa-hand mr-2"></i>Goleiro: {goalkeeperDraw.byTeam[i]}
-              </div>
-            )}
-            <ul className="divide-y divide-slate-800">
-              {t.players.map(p => (
-                <li key={p.id} className="px-4 py-2 flex justify-between items-center text-sm">
-                  <span className="text-white truncate">{p.name}</span>
-                  <Stars value={p.stars} />
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
-      </div>
+      <SpecialTeamCards teams={teams} goalkeepers={goalkeeperDraw} />
 
       {goalkeeperCount > 0 && (
         <div className="bg-slate-900 rounded-2xl border border-slate-800 p-6">
@@ -343,16 +368,6 @@ const SpecialDraw: React.FC<{ onBack: () => void }> = ({ onBack }) => {
             <i className="fa-solid fa-dice"></i> {goalkeeperDraw ? 'Sortear goleiros de novo' : 'Sortear goleiros'}
           </button>
 
-          {goalkeeperDraw && !goalkeeperDraw.byTeam && (
-            <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/50 p-4">
-              <p className="text-xs text-slate-500 mb-2 font-bold uppercase">Ordem sorteada</p>
-              <ol className="space-y-1">
-                {goalkeeperDraw.order.map((n, i) => (
-                  <li key={`${n}-${i}`} className="text-white text-sm"><span className="text-purple-400 font-bold mr-2">{i + 1}º</span>{n}</li>
-                ))}
-              </ol>
-            </div>
-          )}
         </div>
       )}
     </div>
