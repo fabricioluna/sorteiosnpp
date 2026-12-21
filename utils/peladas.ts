@@ -1,6 +1,7 @@
-import { collection, doc, getDocs, increment, runTransaction, Transaction } from 'firebase/firestore/lite';
+import { collection, doc, getDoc, getDocs, increment, runTransaction, Transaction } from 'firebase/firestore/lite';
 import { firestore, commitInChunks } from './firebase';
-import { Pelada, PeladaTeam, PeladaPlayerResult, Team } from '../types';
+import { Pelada, PeladaMatch, PeladaTeam, PeladaPlayerResult, Team } from '../types';
+import { buildMatches } from './matches';
 import {
   PlayerStats,
   StatDelta,
@@ -69,7 +70,9 @@ const prepareDeltaWrites = async (tx: Transaction, deltas: Map<string, StatDelta
 };
 
 export const peladasDb = {
-  // Salva o rascunho da pelada do dia (times sorteados) como 'pendente'.
+  // Confirma o time do dia: salva a pelada (times sorteados) como 'pendente'. A partir daí os
+  // jogadores escalados contam presença no ranking e o admin pode lançar gols e cartões.
+  // Confirmar de novo na mesma data substitui os times (uma pelada por dia, sem presença dobrada).
   // Nunca sobrescreve uma pelada já 'concluída' — protege o resultado já lançado
   // de ser apagado por um sorteio de teste ou um "Refazer Sorteio" feito por engano.
   // Retorna false quando não salvou por já existir pelada concluída nessa data.
@@ -92,6 +95,11 @@ export const peladasDb = {
     });
   },
 
+  get: async (date: string): Promise<Pelada | null> => {
+    const snapshot = await getDoc(doc(firestore, PELADAS_COLLECTION, date));
+    return snapshot.exists() ? { ...(snapshot.data() as Omit<Pelada, 'id'>), id: snapshot.id } : null;
+  },
+
   getAll: async (): Promise<Pelada[]> => {
     const snapshot = await getDocs(collection(firestore, PELADAS_COLLECTION));
     const peladas = snapshot.docs.map(d => ({ ...(d.data() as Omit<Pelada, 'id'>), id: d.id }));
@@ -112,10 +120,10 @@ export const peladasDb = {
     });
   },
 
-  // Salva o resultado da pelada (time campeão + estatísticas por jogador), aplicando no cadastro
+  // Salva o resultado da pelada (time campeão, se já definido, + estatísticas por jogador), aplicando no cadastro
   // só a diferença em relação ao que já estava lançado (ver computeResultUpdate). Tudo numa
   // transação: se dois admins salvarem ao mesmo tempo, o Firestore repete uma delas com os dados atualizados.
-  saveResult: async (date: string, championTeamId: number, results: Record<string, PlayerStats>): Promise<void> => {
+  saveResult: async (date: string, championTeamId: number | undefined, results: Record<string, PlayerStats>): Promise<void> => {
     const ref = doc(firestore, PELADAS_COLLECTION, date);
     await runTransaction(firestore, async tx => {
       const snapshot = await tx.get(ref);
@@ -132,11 +140,24 @@ export const peladasDb = {
         date,
         status: 'concluída',
         teams: updatedTeams,
-        championTeamId,
         createdAt: existing.createdAt,
         updatedAt: Date.now(),
       };
+      // Omitido (não `undefined`) porque o Firestore rejeita campos com valor undefined.
+      if (championTeamId !== undefined) peladaData.championTeamId = championTeamId;
+      if (existing.matches) peladaData.matches = existing.matches; // mantém os placares da fase inicial
       tx.set(ref, peladaData);
+    });
+  },
+
+  // Salva os placares da fase inicial. Não mexe em gols/cartões/títulos do cadastro — a
+  // classificação é calculada na hora a partir desses placares.
+  saveMatches: async (date: string, matches: PeladaMatch[]): Promise<void> => {
+    const ref = doc(firestore, PELADAS_COLLECTION, date);
+    await runTransaction(firestore, async tx => {
+      const snapshot = await tx.get(ref);
+      if (!snapshot.exists()) throw new Error(`Pelada ${date} não encontrada.`);
+      tx.update(ref, { matches: buildMatches(matches), updatedAt: Date.now() });
     });
   },
 

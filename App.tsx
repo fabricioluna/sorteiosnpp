@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useMemo, useCallback, lazy, Suspense } from 'react';
-import { AppStep, Player, Position, Team } from './types';
+import { AppStep, Pelada, PeladaMatch, Player, Position, Team } from './types';
 import { balanceTeams, balanceTeamsByGroups, recommendDrawLevels, CHAMPION_TEAM_NAME, TEAM_SIZE, teamCountFor } from './utils/sorting';
 import { db } from './utils/database';
 import { peladasDb, getDrawAdjustment } from './utils/peladas';
 import { findInRoster } from './utils/roster';
+import { INITIAL_PHASE_TEAM_COUNT } from './utils/matches';
 import { hasSavedSpecialState } from './utils/specialStorage';
 import { SHARE_VIEW } from './utils/specialShare';
 import { parseConvocationList, ParsedConvocationLine } from './utils/whatsappParser';
@@ -18,6 +19,8 @@ const AdminPanel = lazy(() => import('./components/AdminPanel'));
 const RankingPage = lazy(() => import('./components/RankingPage'));
 const SpecialDraw = lazy(() => import('./components/SpecialDraw'));
 const SpecialDrawView = lazy(() => import('./components/SpecialDrawView'));
+const PeladaEditor = lazy(() => import('./components/PeladaEditor'));
+const MatchSchedule = lazy(() => import('./components/MatchSchedule'));
 
 const logoSnpp = '/logosnpp.webp';
 const MAX_CHAMPIONS = TEAM_SIZE;
@@ -42,6 +45,7 @@ const STORAGE_KEYS = {
   matchDate: 'snpp_match_date',
   drawGroups: 'snpp_draw_groups',
   rawText: 'snpp_raw_text',
+  confirmedDate: 'snpp_confirmed_date', // data da pelada cujo time do dia já foi confirmado
 } as const;
 
 const loadJson = <T,>(key: string, fallback: T, isValid: (v: unknown) => boolean = Array.isArray): T => {
@@ -147,8 +151,21 @@ const App: React.FC = () => {
   // Operação assíncrona em andamento: desabilita os botões para evitar clique duplo (que, por
   // exemplo, cadastrava o mesmo convidado duas vezes com códigos diferentes).
   const [busy, setBusy] = useState(false);
-  // Aviso sobre o salvamento automático da pelada do dia (mostrado na tela de resultado).
+  // Aviso sobre a confirmação do time do dia (mostrado na tela de resultado).
   const [draftNotice, setDraftNotice] = useState<{ kind: 'ok' | 'warn' | 'error'; text: string } | null>(null);
+  // Data cuja pelada já foi confirmada com os times que estão na tela (sobrevive a atualizar a página).
+  // Volta a null a cada novo sorteio: os times mudaram e precisam ser confirmados de novo.
+  const [confirmedDate, setConfirmedDate] = useState<string | null>(() => localStorage.getItem(STORAGE_KEYS.confirmedDate));
+  const isDayConfirmed = confirmedDate === matchDate;
+  // Lançamento de gols e cartões do time do dia (só admin): pelada aberta no editor e senha pedida na tela.
+  const [statsPelada, setStatsPelada] = useState<Pelada | null>(null);
+  // Senha de admin pedida na tela: para lançar gols/cartões ('stats') ou cadastrar placares ('scores').
+  const [authFor, setAuthFor] = useState<'stats' | 'scores' | null>(null);
+  const [statsAuthPassword, setStatsAuthPassword] = useState('');
+  // Placares da fase inicial (4 times) da pelada confirmada; undefined = ainda não carregados do banco.
+  const [dayMatches, setDayMatches] = useState<PeladaMatch[] | undefined>(undefined);
+  const [matchesLoaded, setMatchesLoaded] = useState(false);
+  const [scoresUnlocked, setScoresUnlocked] = useState(false);
 
   // --- ESTADOS PARA MODAIS ---
   const [showQuickRegister, setShowQuickRegister] = useState(false);
@@ -164,6 +181,10 @@ const App: React.FC = () => {
   useEffect(() => { safeSetItem(STORAGE_KEYS.drawGroups, JSON.stringify(drawGroups)); }, [drawGroups]);
   useEffect(() => { safeSetItem(STORAGE_KEYS.step, step); }, [step]);
   useEffect(() => { safeSetItem(STORAGE_KEYS.matchDate, matchDate); }, [matchDate]);
+  useEffect(() => {
+    if (confirmedDate) safeSetItem(STORAGE_KEYS.confirmedDate, confirmedDate);
+    else localStorage.removeItem(STORAGE_KEYS.confirmedDate);
+  }, [confirmedDate]);
   // A lista colada é salva com um pequeno atraso para não gravar a cada tecla.
   useEffect(() => {
     const t = setTimeout(() => safeSetItem(STORAGE_KEYS.rawText, rawText), 400);
@@ -368,24 +389,95 @@ const App: React.FC = () => {
     setTeams(result);
     setStep('results');
     setShowQuickRegister(false);
-
-    // Salva o rascunho da pelada do dia (times sorteados) pro Admin lançar o resultado depois.
-    // Não bloqueia a tela — o sorteio já foi mostrado — mas avisa se não deu certo.
+    // Nada é gravado no histórico até o usuário confirmar o time do dia (sorteios de teste não contam).
+    setConfirmedDate(null);
     setDraftNotice(null);
-    peladasDb
-      .saveDraft(matchDate, result)
-      .then(saved =>
-        setDraftNotice(
-          saved
-            ? { kind: 'ok', text: `Pelada de ${formatDate(matchDate)} salva como pendente para lançar o resultado no Admin.` }
-            : { kind: 'warn', text: `Já existe uma pelada CONCLUÍDA em ${formatDate(matchDate)} — este sorteio não foi salvo no histórico. Confira a data do jogo.` }
-        )
-      )
-      .catch(e => {
-        console.error('Não foi possível salvar a pelada do dia', e);
-        setDraftNotice({ kind: 'error', text: `Não foi possível salvar a pelada no histórico (${errorMessage(e)}). Refaça o sorteio quando a conexão voltar.` });
-      });
+    setAuthFor(null);
+    setDayMatches(undefined);
+    setMatchesLoaded(false);
+    setScoresUnlocked(false);
   };
+
+  const handleRedoSort = () => {
+    if (isDayConfirmed && !confirm('O time do dia já foi confirmado. Refazer o sorteio exige confirmar os novos times de novo (eles substituem os anteriores no histórico). Continuar?')) return;
+    finalSort(drawGroups);
+  };
+
+  // Confirma o time do dia: grava a pelada (pendente) — os jogadores escalados ganham presença no
+  // ranking e o admin pode lançar gols e cartões. Confirmar de novo na mesma data substitui os times.
+  const handleConfirmDay = () =>
+    runBusy(async () => {
+      const saved = await peladasDb.saveDraft(matchDate, teams);
+      if (!saved) {
+        setDraftNotice({ kind: 'warn', text: `A pelada de ${formatDate(matchDate)} já tem resultado lançado — estes times não foram salvos. Confira a data do jogo ou corrija a pelada no Admin.` });
+        return;
+      }
+      const guests = teams.flatMap(t => t.players).filter(p => p.code === '---').length;
+      setConfirmedDate(matchDate);
+      setDayMatches(undefined); // pelada recém-gravada: ainda sem placares
+      setMatchesLoaded(true);
+      setDraftNotice({
+        kind: 'ok',
+        text: `Time do dia de ${formatDate(matchDate)} confirmado! Presença registrada para os jogadores escalados.` +
+          (guests > 0 ? ` ${guests} convidado(s) sem cadastro não contam presença nem estatísticas.` : ''),
+      });
+    }, 'Não foi possível confirmar o time do dia.');
+
+  const openStatsEditor = async () => {
+    const pelada = await peladasDb.get(matchDate);
+    if (!pelada) throw new Error(`A pelada de ${formatDate(matchDate)} não foi encontrada. Confirme o time do dia de novo.`);
+    setAuthFor(null);
+    setStatsPelada(pelada);
+  };
+
+  const handleOpenStats = () => {
+    if (isAdminSession()) {
+      runBusy(openStatsEditor, 'Não foi possível abrir a pelada.');
+    } else {
+      setStatsAuthPassword('');
+      setAuthFor('stats');
+    }
+  };
+
+  const handleRequestScores = () => {
+    if (isAdminSession()) {
+      setScoresUnlocked(true);
+    } else {
+      setStatsAuthPassword('');
+      setAuthFor('scores');
+    }
+  };
+
+  const handleStatsAuth = () =>
+    runBusy(async () => {
+      if (!(await checkAdminPassword(statsAuthPassword))) {
+        alert('Senha administrativa incorreta.');
+        return;
+      }
+      if (authFor === 'scores') {
+        setAuthFor(null);
+        setScoresUnlocked(true);
+      } else {
+        await openStatsEditor();
+      }
+    }, 'Não foi possível abrir a pelada.');
+
+  const handleSaveMatches = async (matches: PeladaMatch[]) => {
+    await peladasDb.saveMatches(matchDate, matches);
+    setDayMatches(matches);
+  };
+
+  const hasInitialPhase = teams.filter(t => t.players.length > 0).length === INITIAL_PHASE_TEAM_COUNT;
+
+  // Ao reabrir a página com o time do dia já confirmado, busca os placares já salvos.
+  useEffect(() => {
+    if (step !== 'results' || !isDayConfirmed || matchesLoaded || !hasInitialPhase) return;
+    setMatchesLoaded(true);
+    peladasDb
+      .get(matchDate)
+      .then(p => setDayMatches(p?.matches))
+      .catch(e => console.warn('Não foi possível carregar os placares da pelada.', e));
+  }, [step, isDayConfirmed, matchesLoaded, hasInitialPhase, matchDate]);
 
   // Funções Auxiliares de Cadastro
   const handleUpdateTempPlayer = useCallback(<K extends keyof Player>(id: string, field: K, value: Player[K]) => {
@@ -432,6 +524,12 @@ const App: React.FC = () => {
       setPreviewLines([]);
       setDiscardedLines([]);
       setDraftNotice(null);
+      setConfirmedDate(null);
+      setStatsPelada(null);
+      setAuthFor(null);
+      setDayMatches(undefined);
+      setMatchesLoaded(false);
+      setScoresUnlocked(false);
       setRawText('');
       Object.values(STORAGE_KEYS).filter(k => k !== STORAGE_KEYS.matchDate).forEach(k => localStorage.removeItem(k));
     }
@@ -949,7 +1047,21 @@ const App: React.FC = () => {
           </div>
         )}
 
-        {step === 'results' && (
+        {step === 'results' && statsPelada && (
+          <Suspense fallback={<ScreenFallback />}>
+            <PeladaEditor
+              pelada={statsPelada}
+              onBack={() => { setStatsPelada(null); setMatchesLoaded(false); }}
+              onSaved={() => {
+                setStatsPelada(null);
+                setMatchesLoaded(false); // os placares podem ter sido alterados no editor
+                setDraftNotice({ kind: 'ok', text: `Gols e cartões de ${formatDate(matchDate)} lançados — o ranking já está atualizado.` });
+              }}
+            />
+          </Suspense>
+        )}
+
+        {step === 'results' && !statsPelada && (
           <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
             <div className="flex flex-col md:flex-row items-center justify-between gap-4 bg-slate-900 p-6 rounded-2xl shadow-xl border-l-4 border-orange-500 border border-slate-800 relative">
                <div className="w-full md:w-auto text-center md:text-left">
@@ -980,6 +1092,55 @@ const App: React.FC = () => {
                 <span>{draftNotice.text}</span>
               </div>
             )}
+            <div className={`p-4 md:p-5 rounded-2xl border ${isDayConfirmed ? 'border-green-500/40 bg-green-500/5' : 'border-orange-500/40 bg-orange-500/5'}`}>
+              {!isDayConfirmed ? (
+                <div className="flex flex-col md:flex-row md:items-center gap-3 md:justify-between">
+                  <p className="text-slate-300 text-sm">
+                    <i className="fa-solid fa-circle-info text-orange-400 mr-1.5"></i>
+                    São estes os times de hoje ({formatDate(matchDate)})? Ao confirmar, os jogadores ganham <b>presença</b> no ranking e dá pra lançar gols e cartões.
+                  </p>
+                  <button
+                    onClick={handleConfirmDay}
+                    disabled={busy}
+                    className="flex-none px-5 py-3 bg-orange-500 hover:bg-orange-600 disabled:bg-slate-800 disabled:text-slate-600 text-white font-bold rounded-xl shadow-lg transition-all flex items-center justify-center gap-2"
+                  >
+                    <i className={`fa-solid ${busy ? 'fa-spinner fa-spin' : 'fa-circle-check'}`}></i> Confirmar Time do Dia
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-3">
+                  <div className="flex flex-col md:flex-row md:items-center gap-3 md:justify-between">
+                    <p className="text-green-300 text-sm font-bold">
+                      <i className="fa-solid fa-circle-check mr-1.5"></i> Time do dia confirmado — presença registrada.
+                    </p>
+                    <button
+                      onClick={handleOpenStats}
+                      disabled={busy}
+                      className="flex-none px-5 py-3 bg-slate-800 hover:bg-slate-700 disabled:text-slate-600 text-white font-bold rounded-xl border border-slate-700 transition-all flex items-center justify-center gap-2"
+                    >
+                      <i className="fa-solid fa-futbol"></i> Lançar Gols e Cartões
+                    </button>
+                  </div>
+                  {authFor && (
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="password"
+                        value={statsAuthPassword}
+                        onChange={(e) => setStatsAuthPassword(e.target.value)}
+                        onKeyDown={(e) => e.key === 'Enter' && handleStatsAuth()}
+                        placeholder={authFor === 'scores' ? 'Senha de admin para cadastrar placares' : 'Senha de admin para lançar gols e cartões'}
+                        autoFocus
+                        className="flex-1 bg-slate-950 border border-slate-700 rounded-xl p-3 text-white focus:border-orange-500 outline-none"
+                      />
+                      <button onClick={handleStatsAuth} disabled={busy} className="px-5 py-3 bg-orange-500 hover:bg-orange-600 disabled:bg-slate-800 text-white font-bold rounded-xl">
+                        {busy ? <i className="fa-solid fa-spinner fa-spin"></i> : 'Entrar'}
+                      </button>
+                      <button onClick={() => setAuthFor(null)} className="px-4 py-3 text-slate-400 hover:text-white font-bold text-sm">Cancelar</button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-6">
               {teams.filter(t => t.players.length > 0).map((team, idx) => {
                 const isFull = team.players.length === TEAM_SIZE;
@@ -1021,8 +1182,20 @@ const App: React.FC = () => {
                 );
               })}
             </div>
+            {hasInitialPhase && (
+              <Suspense fallback={<ScreenFallback />}>
+                <MatchSchedule
+                  teams={teams.filter(t => t.players.length > 0).map(t => ({ id: t.id, name: t.name }))}
+                  savedMatches={dayMatches}
+                  lockedReason={isDayConfirmed ? undefined : 'Confirme o time do dia para cadastrar os placares.'}
+                  canEdit={isDayConfirmed && scoresUnlocked}
+                  onRequestEdit={handleRequestScores}
+                  onSave={handleSaveMatches}
+                />
+              </Suspense>
+            )}
             <div className="flex flex-col gap-3 pt-4">
-               <button onClick={() => finalSort(drawGroups)} className="w-full py-3 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-xl border border-slate-700 transition-all flex items-center justify-center gap-2"><i className="fa-solid fa-rotate-right"></i> Refazer Sorteio</button>
+               <button onClick={handleRedoSort} className="w-full py-3 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-xl border border-slate-700 transition-all flex items-center justify-center gap-2"><i className="fa-solid fa-rotate-right"></i> Refazer Sorteio</button>
                <button onClick={() => setStep('classify')} className="w-full py-3 text-slate-400 hover:text-white font-bold transition-colors text-sm">Voltar e Editar Jogadores</button>
             </div>
           </div>

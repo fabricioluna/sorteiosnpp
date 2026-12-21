@@ -32,7 +32,7 @@ const teamIdByPlayer = (teams: PeladaTeam[]): Map<string, number> => {
  */
 export const computeResultUpdate = (
   existing: Pick<Pelada, 'status' | 'teams' | 'championTeamId'>,
-  championTeamId: number,
+  championTeamId: number | undefined, // opcional: dá pra lançar gols/cartões antes de definir o campeão
   results: Record<string, PlayerStats>
 ): { updatedTeams: PeladaTeam[]; deltas: Map<string, StatDelta> } => {
   const wasConcluded = existing.status === 'concluída';
@@ -144,3 +144,52 @@ export const getDrawAdjustment = (bias: HistoricalBias | undefined): number => {
 // Jogador com sinal forte o bastante pra valer uma revisão manual do nível cadastrado no Admin.
 export const isReviewWorthy = (bias: HistoricalBias): boolean =>
   bias.sampleSize >= MIN_SAMPLE_SIZE && Math.abs(bias.bias) >= 0.75;
+
+// Período de busca do ranking, com datas AAAA-MM-DD inclusivas; sem `from`/`to` = sem limite daquele lado.
+export interface Period {
+  from?: string;
+  to?: string;
+}
+
+export const isInPeriod = (date: string, period: Period): boolean =>
+  (!period.from || date >= period.from) && (!period.to || date <= period.to);
+
+export const filterByPeriod = <T extends Pick<Pelada, 'date'>>(peladas: T[], period: Period): T[] =>
+  peladas.filter(p => isInPeriod(p.date, period));
+
+// A presença só passa a contar a partir desta data — peladas anteriores não dão presença a ninguém.
+export const PRESENCE_START_DATE = '2027-01-01';
+
+export interface PresenceEntry {
+  playerId: string;
+  name: string; // nome gravado na pelada mais recente em que o jogador apareceu
+  code: string;
+  count: number;
+}
+
+// Convidado que não foi cadastrado antes do sorteio: não tem ficha no cadastro para acumular presença.
+const isGuest = (p: Pick<PeladaPlayerResult, 'playerId' | 'code'>) => p.playerId.startsWith('temp-') || p.code === '---';
+
+/**
+ * Presenças por jogador: conta DIAS de pelada, não partidas. Cada pelada salva (uma por data, com o
+ * time do dia confirmado, pendente ou concluída) vale 1 presença para cada jogador escalado nela —
+ * no máximo 1 por dia, mesmo se ele aparecer repetido.
+ * Calculado do histórico (uma pelada por data), então refazer/confirmar de novo no mesmo dia não duplica.
+ */
+export const computePresences = (peladas: Pick<Pelada, 'date' | 'teams'>[]): Map<string, PresenceEntry> => {
+  const result = new Map<string, PresenceEntry>();
+  // Da mais antiga para a mais recente: o nome que fica é o da última pelada.
+  const counted = peladas.filter(p => p.date >= PRESENCE_START_DATE).sort((a, b) => a.date.localeCompare(b.date));
+  counted.forEach(pelada => {
+    const seen = new Set<string>();
+    pelada.teams.forEach(team => {
+      team.players.forEach(p => {
+        if (isGuest(p) || seen.has(p.playerId)) return;
+        seen.add(p.playerId);
+        const entry = result.get(p.playerId);
+        result.set(p.playerId, { playerId: p.playerId, name: p.name, code: p.code, count: (entry?.count ?? 0) + 1 });
+      });
+    });
+  });
+  return result;
+};

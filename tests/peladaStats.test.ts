@@ -7,6 +7,9 @@ import {
   computeBiasFromPeladas,
   getDrawAdjustment,
   isReviewWorthy,
+  computePresences,
+  filterByPeriod,
+  isInPeriod,
 } from '../utils/peladaStats';
 import { Pelada, PeladaPlayerResult } from '../types';
 
@@ -140,5 +143,85 @@ describe('histórico de ajustes de nível', () => {
     expect(isReviewWorthy({ bias: 0.8, sampleSize: 4 })).toBe(true);
     expect(isReviewWorthy({ bias: 0.5, sampleSize: 10 })).toBe(false);
     expect(isReviewWorthy({ bias: -1, sampleSize: 3 })).toBe(false);
+  });
+});
+
+describe('computeResultUpdate sem campeão', () => {
+  it('lança gols e cartões sem dar título a ninguém', () => {
+    const { deltas } = computeResultUpdate(pelada(), undefined, { a: { goals: 1, yellowCards: 0, redCards: 0 } });
+    expect(deltas.get('a')).toEqual({ goals: 1, yellowCards: 0, redCards: 0, titles: 0 });
+    expect(deltas.get('c')?.titles).toBe(0);
+  });
+
+  it('desmarcar o campeão numa correção tira o título', () => {
+    const { deltas } = computeResultUpdate(pelada({ status: 'concluída', championTeamId: 2 }), undefined, {});
+    expect(deltas.get('c')?.titles).toBe(-1);
+    expect(deltas.get('a')?.titles).toBe(0);
+  });
+});
+
+describe('computePresences', () => {
+  it('conta 1 presença por dia de pelada, pendente ou concluída', () => {
+    const presences = computePresences([
+      pelada({ date: '2027-01-03' }),
+      pelada({ date: '2027-01-10', status: 'concluída', championTeamId: 1, teams: [{ id: 1, name: 'Time 1', players: [pl('a'), pl('c')] }] }),
+    ]);
+    expect(presences.get('a')?.count).toBe(2);
+    expect(presences.get('c')?.count).toBe(2);
+    expect(presences.get('b')?.count).toBe(1);
+    expect(presences.get('d')?.count).toBe(1);
+  });
+
+  it('só conta a partir de 01/01/2027', () => {
+    const presences = computePresences([
+      pelada({ date: '2026-12-27' }),
+      pelada({ date: '2027-01-01' }),
+    ]);
+    expect(presences.get('a')?.count).toBe(1);
+  });
+
+  it('não conta duas vezes o mesmo jogador no mesmo dia e ignora convidados', () => {
+    const presences = computePresences([
+      pelada({
+        date: '2027-01-03',
+        teams: [
+          { id: 1, name: 'Time 1', players: [pl('a'), pl('temp-1')] },
+          { id: 2, name: 'Time 2', players: [pl('a'), pl('x', 0, 0, 0, { code: '---' })] },
+        ],
+      }),
+    ]);
+    expect(presences.get('a')?.count).toBe(1);
+    expect(presences.has('temp-1')).toBe(false);
+    expect(presences.has('x')).toBe(false);
+  });
+
+  it('usa o nome da pelada mais recente', () => {
+    const presences = computePresences([
+      pelada({ date: '2027-02-07', teams: [{ id: 1, name: 'T', players: [pl('a', 0, 0, 0, { name: 'Novo' })] }] }),
+      pelada({ date: '2027-01-31', teams: [{ id: 1, name: 'T', players: [pl('a', 0, 0, 0, { name: 'Antigo' })] }] }),
+    ]);
+    expect(presences.get('a')?.name).toBe('Novo');
+  });
+});
+
+describe('filtro de período', () => {
+  it('inclui as duas pontas e aceita limite de um lado só', () => {
+    expect(isInPeriod('2027-03-01', { from: '2027-03-01', to: '2027-03-31' })).toBe(true);
+    expect(isInPeriod('2027-03-31', { from: '2027-03-01', to: '2027-03-31' })).toBe(true);
+    expect(isInPeriod('2027-04-01', { from: '2027-03-01', to: '2027-03-31' })).toBe(false);
+    expect(isInPeriod('2020-01-01', { to: '2027-03-31' })).toBe(true);
+    expect(isInPeriod('2030-01-01', { from: '2027-03-01' })).toBe(true);
+    expect(isInPeriod('2026-01-01', {})).toBe(true);
+  });
+
+  it('totais e presenças de um período usam só as peladas dentro dele', () => {
+    const all = [
+      pelada({ date: '2027-01-10', status: 'concluída', championTeamId: 1, teams: [{ id: 1, name: 'T', players: [pl('a', 2)] }] }),
+      pelada({ date: '2027-02-14', status: 'concluída', championTeamId: 1, teams: [{ id: 1, name: 'T', players: [pl('a', 3)] }] }),
+    ];
+    const jan = filterByPeriod(all, { from: '2027-01-01', to: '2027-01-31' });
+    expect(computeTotalsFromHistory(jan).get('a')).toEqual({ goals: 2, yellowCards: 0, redCards: 0, titles: 1 });
+    expect(computePresences(jan).get('a')?.count).toBe(1);
+    expect(computeTotalsFromHistory(all).get('a')?.goals).toBe(5);
   });
 });

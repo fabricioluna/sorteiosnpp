@@ -1,7 +1,7 @@
 # O Show Não Pode Parar — Sorteador de Times
 
 App web para sortear times equilibrados da pelada, com cadastro de atletas,
-histórico de peladas e ranking (títulos, gols e cartões). Dados no Firebase Firestore.
+histórico de peladas e ranking (títulos, gols, cartões e presenças). Dados no Firebase Firestore.
 
 ## Rodar localmente
 
@@ -32,7 +32,9 @@ npm run preview   # serve o build em http://localhost:4173
 ## Páginas
 
 - `/` — sorteio (colar lista do WhatsApp → conferir → classificar → grupos de nível → times)
-- `/?view=ranking` — ranking público
+  - **Confirmar Time do Dia** grava a pelada e dá presença aos jogadores escalados; depois disso, **Lançar Gols e Cartões** (pede a senha de admin) credita gols e cartões, com o campeão opcional
+  - com 4 times, mostra a **Fase Inicial** (1x2, 3x4, 1x3, 2x4, 2x3, 1x4): o admin cadastra os placares e a classificação é ordenada por pontos (V 3, E 1, D 0), saldo, gols marcados e confronto direto
+- `/?view=ranking` — ranking público (títulos, gols, cartões e presenças), com filtro de período (mês atual, ano ou datas escolhidas); presenças contam a partir de 01/01/2027
 - Botão **Sorteio Especial** (tela inicial) — times e goleiros com quantidade de jogadores, times e estrelas (1 a 10) à escolha
   - o andamento fica salvo no aparelho por 24h (atualizar a página ou perder a conexão não perde nada); **Limpar Tudo** apaga
   - **Copiar link para conferência**: gera um link só de leitura (`/?view=confira#d=...`) com o resultado dentro do próprio link, sem banco de dados
@@ -49,7 +51,8 @@ de `pwa/sw.js`: as telas abrem mesmo sem internet (os dados continuam vindo ao v
 - `components/` — telas (Admin, Ranking, Sorteio Especial, editor de pelada) e componentes de UI
 - `utils/sorting.ts` — algoritmos de sorteio (5 jogadores por time; nº de times = jogadores ÷ 5)
 - `utils/peladas.ts` — histórico de peladas (gravações em transações atômicas)
-- `utils/peladaStats.ts` — cálculos do ranking, sem acesso ao banco (testados)
+- `utils/peladaStats.ts` — cálculos do ranking, presenças e filtro de período, sem acesso ao banco (testados)
+- `utils/matches.ts` — sequência da fase inicial e classificação por placares (testados)
 - `utils/backup.ts` — exportar/restaurar o banco em JSON
 - `utils/specialDraw.ts` — sorteio especial (times por estrelas e sorteio de goleiros); `specialStorage.ts` (cache de 24h) e `specialShare.ts` (link de conferência)
 - `utils/database.ts` — jogadores

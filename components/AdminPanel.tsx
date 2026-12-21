@@ -102,8 +102,8 @@ const AdminPanel: React.FC<AdminPanelProps> = ({ onBack }) => {
   const handleDeletePelada = async (pelada: Pelada) => {
     const dateFormatted = formatDate(pelada.date);
     const message = pelada.status === 'concluída'
-      ? `Excluir a pelada de ${dateFormatted}? Ela já está concluída — título, gols e cartões lançados serão SUBTRAÍDOS dos jogadores envolvidos. Essa ação não pode ser desfeita.`
-      : `Excluir a pelada de ${dateFormatted} (ainda pendente, sem resultado lançado)?`;
+      ? `Excluir a pelada de ${dateFormatted}? Ela já está concluída — título, gols e cartões lançados serão SUBTRAÍDOS dos jogadores envolvidos e a presença sai do ranking. Essa ação não pode ser desfeita.`
+      : `Excluir a pelada de ${dateFormatted} (ainda pendente, sem resultado lançado)? A presença dos jogadores nessa data também sai do ranking.`;
     if (!confirm(message)) return;
 
     await run('Não foi possível excluir a pelada.', async () => {
@@ -421,7 +421,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({ onBack }) => {
           <i className="fa-solid fa-futbol"></i> Peladas & Ranking
         </h3>
         <p className="text-xs text-slate-500 mb-4">
-          Cada sorteio confirmado salva a pelada do dia como "pendente" automaticamente. Clique numa pelada abaixo para lançar o time campeão e as estatísticas de cada jogador.
+          Cada "Confirmar Time do Dia" na tela de sorteio salva a pelada como "pendente" e dá presença aos jogadores escalados. Clique numa pelada abaixo para lançar gols, cartões e (quando houver) o time campeão.
         </p>
         <div className="flex flex-wrap gap-2 mb-4">
           <button
@@ -471,7 +471,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({ onBack }) => {
               </div>
             ))}
             {peladas.length === 0 && (
-              <p className="p-6 text-center text-slate-500 text-sm">Nenhuma pelada registrada ainda — confirme um sorteio para gerar a primeira.</p>
+              <p className="p-6 text-center text-slate-500 text-sm">Nenhuma pelada registrada ainda — confirme o time do dia num sorteio para gerar a primeira.</p>
             )}
           </div>
         </div>

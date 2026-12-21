@@ -1,5 +1,8 @@
-import React, { useState } from 'react';
-import { Pelada, PeladaPlayerResult } from '../types';
+import React, { useState, lazy, Suspense } from 'react';
+import { Pelada, PeladaMatch, PeladaPlayerResult } from '../types';
+import { INITIAL_PHASE_TEAM_COUNT } from '../utils/matches';
+
+const MatchSchedule = lazy(() => import('./MatchSchedule'));
 import { peladasDb } from '../utils/peladas';
 import { formatDate, errorMessage } from '../utils/format';
 
@@ -21,6 +24,12 @@ const PeladaEditor: React.FC<PeladaEditorProps> = ({ pelada, onBack, onSaved }) 
     return initial;
   });
   const [isSaving, setIsSaving] = useState(false);
+  const [matches, setMatches] = useState<PeladaMatch[] | undefined>(pelada.matches);
+
+  const handleSaveMatches = async (next: PeladaMatch[]) => {
+    await peladasDb.saveMatches(pelada.date, next);
+    setMatches(next);
+  };
 
   const updateResult = (playerId: string, field: keyof ResultsMap[string], value: number) => {
     setResults(prev => ({
@@ -30,10 +39,6 @@ const PeladaEditor: React.FC<PeladaEditorProps> = ({ pelada, onBack, onSaved }) 
   };
 
   const handleSave = async () => {
-    if (!championTeamId) {
-      alert('Selecione o time campeão antes de salvar.');
-      return;
-    }
     setIsSaving(true);
     try {
       await peladasDb.saveResult(pelada.date, championTeamId, results);
@@ -64,11 +69,14 @@ const PeladaEditor: React.FC<PeladaEditorProps> = ({ pelada, onBack, onSaved }) 
         <h3 className="text-yellow-400 font-bold uppercase tracking-wider mb-3 flex items-center gap-2">
           <i className="fa-solid fa-trophy"></i> Time Campeão
         </h3>
+        <p className="text-slate-500 text-xs mb-3">
+          Opcional — dá para lançar gols e cartões agora e marcar o campeão depois. Clique de novo para desmarcar.
+        </p>
         <div className="flex flex-wrap gap-2">
           {pelada.teams.map(t => (
             <button
               key={t.id}
-              onClick={() => setChampionTeamId(t.id)}
+              onClick={() => setChampionTeamId(prev => (prev === t.id ? undefined : t.id))}
               className={`px-4 py-2 rounded-xl text-sm font-bold border transition-colors ${championTeamId === t.id ? 'bg-yellow-500 text-slate-950 border-yellow-500' : 'bg-slate-800 text-slate-300 border-slate-700 hover:border-yellow-500/50'}`}
             >
               {championTeamId === t.id && <i className="fa-solid fa-crown mr-1.5"></i>}
@@ -77,6 +85,19 @@ const PeladaEditor: React.FC<PeladaEditorProps> = ({ pelada, onBack, onSaved }) 
           ))}
         </div>
       </div>
+
+      {pelada.teams.length === INITIAL_PHASE_TEAM_COUNT && (
+        <div className="mb-6">
+          <Suspense fallback={null}>
+            <MatchSchedule
+              teams={pelada.teams.map(t => ({ id: t.id, name: t.name }))}
+              savedMatches={matches}
+              canEdit
+              onSave={handleSaveMatches}
+            />
+          </Suspense>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
         {pelada.teams.map(t => (
