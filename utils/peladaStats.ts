@@ -158,7 +158,7 @@ export const filterByPeriod = <T extends Pick<Pelada, 'date'>>(peladas: T[], per
   peladas.filter(p => isInPeriod(p.date, period));
 
 // A presença só passa a contar a partir desta data — peladas anteriores não dão presença a ninguém.
-export const PRESENCE_START_DATE = '2027-01-01';
+export const PRESENCE_START_DATE = '2026-12-20';
 
 export interface PresenceEntry {
   playerId: string;

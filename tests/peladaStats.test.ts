@@ -172,10 +172,11 @@ describe('computePresences', () => {
     expect(presences.get('d')?.count).toBe(1);
   });
 
-  it('só conta a partir de 01/01/2027', () => {
+  it('só conta a partir de 20/12/2026', () => {
     const presences = computePresences([
-      pelada({ date: '2026-12-27' }),
-      pelada({ date: '2027-01-01' }),
+      pelada({ date: '2026-12-13' }),
+      pelada({ date: '2026-12-19' }),
+      pelada({ date: '2026-12-20' }),
     ]);
     expect(presences.get('a')?.count).toBe(1);
   });
