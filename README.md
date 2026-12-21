@@ -34,7 +34,7 @@ npm run preview   # serve o build em http://localhost:4173
 - `/` — sorteio (colar lista do WhatsApp → conferir → classificar → grupos de nível → times)
   - **Confirmar Time do Dia** grava a pelada e dá presença aos jogadores escalados; depois disso, **Lançar Gols e Cartões** (pede a senha de admin) credita gols e cartões, com o campeão opcional
   - com 4 times, mostra a **Fase Inicial** (1x2, 3x4, 1x3, 2x4, 2x3, 1x4): o admin cadastra os placares e a classificação é ordenada por pontos (V 3, E 1, D 0), saldo, gols marcados e confronto direto
-- `/?view=ranking` — ranking público (títulos, gols, cartões e presenças), com filtro de período (mês atual, ano ou datas escolhidas); presenças contam a partir de 01/01/2027
+- `/?view=ranking` — ranking público (títulos, gols, cartões e presenças), com filtro de período (mês atual, ano ou datas escolhidas); presenças contam a partir de 20/12/2026
 - Botão **Sorteio Especial** (tela inicial) — times e goleiros com quantidade de jogadores, times e estrelas (1 a 10) à escolha
   - o andamento fica salvo no aparelho por 24h (atualizar a página ou perder a conexão não perde nada); **Limpar Tudo** apaga
   - **Copiar link para conferência**: gera um link só de leitura (`/?view=confira#d=...`) com o resultado dentro do próprio link, sem banco de dados
