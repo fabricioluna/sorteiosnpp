@@ -45,6 +45,14 @@ export interface PeladaTeam {
   players: PeladaPlayerResult[];
 }
 
+// Jogo da fase inicial da pelada (placar null = ainda não jogado / não lançado).
+export interface PeladaMatch {
+  homeTeamId: number;
+  awayTeamId: number;
+  homeGoals: number | null;
+  awayGoals: number | null;
+}
+
 export type PeladaStatus = 'pendente' | 'concluída';
 
 // Registro de uma pelada (um dia de jogo). O id do documento no Firestore é a própria data (AAAA-MM-DD).
@@ -54,6 +62,7 @@ export interface Pelada {
   status: PeladaStatus;
   teams: PeladaTeam[];
   championTeamId?: number;
+  matches?: PeladaMatch[]; // placares da fase inicial (só quando a pelada tem 4 times)
   createdAt: number;
   updatedAt: number;
 }
